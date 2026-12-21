@@ -7,7 +7,7 @@ Open:   the address printed in the console (default http://127.0.0.1:8092)
 Needs:  pip install python-rtmidi         (optional: pystray pillow for the tray icon)
 Config: midi_router.json next to this script (as .exe: %APPDATA%\\MidiRouter).
 """
-import base64, hmac, json, os, queue, re, shutil, socket, sys, threading, time, uuid, webbrowser
+import base64, hmac, json, os, queue, re, secrets, shutil, socket, struct, subprocess, sys, threading, time, uuid, webbrowser
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -865,6 +865,348 @@ class FakeBackend:
             cb(bytes(data))
 
 
+# ---------------------------------------------------------------- MIDI in a helper process (Windows)
+# WinMM, which python-rtmidi uses on Windows, builds its device list when the process starts, so a controller plugged in
+# later (or a loopMIDI port created later) may stay invisible until the program is restarted. A fresh helper process always
+# sees the current devices: the router watches for device changes, starts a fresh helper, and switches to it if the list differs.
+def send_frame(sock, lock, typ, payload=b""):
+    with lock:
+        sock.sendall(struct.pack(">IB", len(payload), ord(typ)) + payload)
+
+
+def recv_exact(sock, n):
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            return None
+        buf += chunk
+    return buf
+
+
+def recv_frame(sock):
+    try:
+        head = recv_exact(sock, 5)
+        if head is None:
+            return None
+        n, t = struct.unpack(">IB", head)
+        body = recv_exact(sock, n) if n else b""
+        return None if body is None else (chr(t), body)
+    except OSError:
+        return None
+
+
+class FileFakeBackend(FakeBackend):
+    """Test double for the helper: the port list is read once at start (like WinMM) and bytes written to a port come back on the input of the same name."""
+
+    def __init__(self, path):
+        d = json.load(open(path, encoding="utf-8"))
+        super().__init__(d["in"], d["out"])
+        self.path = path
+
+    def open_in(self, name, cb):
+        if name not in self.ins:
+            raise OSError("no such MIDI input")
+        return super().open_in(name, cb)
+
+    def open_out(self, name):
+        if name not in self.outs:
+            raise OSError("no such MIDI output")
+        h, be = super().open_out(name), self
+
+        class H:
+            def send(self_, b):
+                h.send(b)
+                with open(be.path + ".log", "a", encoding="utf-8") as f:
+                    f.write(name + " " + bytes(b).hex() + "\n")
+                be.inject(name, b)
+
+            def close(self_):
+                h.close()
+        return H()
+
+
+def worker_main(port, token):
+    """Runs in the helper process: owns the real MIDI ports, talks to the router over a local socket."""
+    err = ""
+    try:
+        be = FileFakeBackend(os.environ["MR_FAKE_PORTS"]) if os.environ.get("MR_FAKE_PORTS") else RtBackend()
+        lists = {"in": be.ports_in(), "out": be.ports_out()}
+    except Exception as e:
+        be, lists, err = None, {"in": [], "out": []}, str(e) or "MIDI library error"
+    sock = socket.create_connection(("127.0.0.1", port), 10)
+    lock = threading.Lock()
+    send_frame(sock, lock, "H", token.encode())
+    send_frame(sock, lock, "P", json.dumps({**lists, "error": err}).encode())
+    handles = {}
+
+    def on_midi(sid, data):
+        try:
+            send_frame(sock, lock, "M", sid.to_bytes(2, "big") + bytes(data))
+        except OSError:
+            os._exit(0)
+
+    while True:
+        fr = recv_frame(sock)
+        if fr is None or fr[0] == "Q":
+            break
+        t, p = fr
+        sid = int.from_bytes(p[:2], "big")
+        if t in "IO":
+            try:
+                if be is None:
+                    raise OSError(err)
+                name = p[2:].decode("utf-8")
+                handles[sid] = be.open_in(name, lambda d, sid=sid: on_midi(sid, d)) if t == "I" else be.open_out(name)
+                send_frame(sock, lock, "R", p[:2] + b"\x01")
+            except Exception as e:
+                send_frame(sock, lock, "R", p[:2] + b"\x00" + (str(e) or "cannot open port").encode("utf-8")[:200])
+        elif t == "C":
+            h = handles.pop(sid, None)
+            try:
+                h and h.close()
+            except Exception:
+                pass
+        elif t == "D":
+            h = handles.get(sid)
+            try:
+                h and h.send(p[2:])
+            except Exception:
+                pass
+    os._exit(0)
+
+
+def worker_cmd(port, token):
+    base = [sys.executable] if FROZEN else [sys.executable, os.path.abspath(__file__)]
+    return base + ["--midi-worker", str(port), token]
+
+
+class HostWorker:
+    """The router's side of one helper process."""
+
+    def __init__(self, proc, sock, token):
+        self.proc, self.sock, self.token = proc, sock, token
+        self.lock = threading.Lock()
+        self.alive, self.ready = True, threading.Event()
+        self.ports, self.error = {"in": [], "out": []}, ""
+        self.handlers, self.waiters, self.next_id = {}, {}, 1
+        self.authed = False
+        threading.Thread(target=self.read_loop, daemon=True).start()
+
+    def read_loop(self):
+        while True:
+            fr = recv_frame(self.sock)
+            if fr is None:
+                break
+            t, p = fr
+            if t == "H":
+                self.authed = hmac.compare_digest(p, self.token.encode())
+                if not self.authed:
+                    break
+            elif not self.authed:
+                break
+            elif t == "P":
+                d = json.loads(p.decode("utf-8"))
+                self.ports, self.error = {"in": d["in"], "out": d["out"]}, d.get("error", "")
+                self.ready.set()
+            elif t == "M":
+                cb = self.handlers.get(int.from_bytes(p[:2], "big"))
+                if cb:
+                    try:
+                        cb(p[2:])
+                    except Exception:
+                        pass
+            elif t == "R":
+                w = self.waiters.get(int.from_bytes(p[:2], "big"))
+                if w:
+                    w[1].append((p[2:3] == b"\x01", p[3:].decode("utf-8", "replace")))
+                    w[0].set()
+        self.alive = False
+        self.ready.set()
+        for w in list(self.waiters.values()):
+            w[0].set()
+
+    def send(self, typ, payload=b""):
+        if not self.alive:
+            raise OSError("MIDI helper is not running")
+        try:
+            send_frame(self.sock, self.lock, typ, payload)
+        except OSError:
+            self.alive = False
+            raise OSError("MIDI helper is not running")
+
+    def open(self, kind, name, cb=None):
+        sid, self.next_id = self.next_id, (self.next_id % 65000) + 1
+        ev, res = threading.Event(), []
+        self.waiters[sid] = (ev, res)
+        if cb:
+            self.handlers[sid] = cb
+        try:
+            self.send(kind, sid.to_bytes(2, "big") + name.encode("utf-8"))
+            if not ev.wait(5) or not res:
+                raise OSError("MIDI helper did not answer")
+            if not res[0][0]:
+                raise OSError(res[0][1])
+        except Exception:
+            self.handlers.pop(sid, None)
+            raise
+        finally:
+            self.waiters.pop(sid, None)
+        w = self
+        sidb = sid.to_bytes(2, "big")
+
+        class H:
+            def send(self_, b):
+                w.send("D", sidb + bytes(b))
+
+            def close(self_):
+                w.handlers.pop(sid, None)
+                try:
+                    w.send("C", sidb)
+                except OSError:
+                    pass
+        return H()
+
+    def quit(self):
+        try:
+            self.send("Q")
+        except OSError:
+            pass
+        self.alive = False
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+        threading.Timer(3, lambda: self.proc.poll() is None and self.proc.kill()).start()
+
+
+def spawn_worker(timeout=20):
+    token = secrets.token_hex(8)
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    flags = 0x08000000 if WINDOWS else 0                 # CREATE_NO_WINDOW
+    proc = subprocess.Popen(worker_cmd(srv.getsockname()[1], token), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, creationflags=flags)
+    try:
+        srv.settimeout(timeout)
+        conn, _ = srv.accept()
+    except OSError:
+        proc.kill()
+        raise OSError("MIDI helper did not start")
+    finally:
+        srv.close()
+    conn.settimeout(None)
+    w = HostWorker(proc, conn, token)
+    if not w.ready.wait(timeout) or not w.alive:
+        w.quit()
+        raise OSError("MIDI helper did not start")
+    return w
+
+
+class ProcBackend:
+    """Same interface as RtBackend, but the real MIDI ports live in a helper process that is replaced when the devices change."""
+
+    def __init__(self, log=None, probe_secs=30, debounce=1.5):
+        self.log, self.probe_secs, self.debounce = log or print, probe_secs, debounce
+        self.error, self.generation = "", 0
+        self.w = spawn_worker()
+        self.error = self.w.error
+        self.changed_at, self.force_swap, self.immediate = 0.0, False, False
+        threading.Thread(target=self.manage, daemon=True).start()
+
+    def ports_in(self):
+        return list(self.w.ports["in"])
+
+    def ports_out(self):
+        return list(self.w.ports["out"])
+
+    def open_in(self, name, cb):
+        return self.w.open("I", name, cb)
+
+    def open_out(self, name):
+        return self.w.open("O", name)
+
+    def notify_change(self):
+        self.changed_at = time.time()
+
+    def request_refresh(self, force_swap=False, immediate=True):
+        """force_swap: restart the helper even if the port list looks the same (reconnect everything)."""
+        self.force_swap, self.immediate = self.force_swap or force_swap, self.immediate or immediate
+        self.changed_at = self.changed_at or time.time()
+
+    def swap(self, new):
+        old, self.w = self.w, new
+        self.error = new.error
+        self.generation += 1
+        old.quit()
+
+    def manage(self):
+        last = time.time()
+        while True:
+            time.sleep(0.25)
+            now = time.time()
+            if not self.w.alive:
+                try:
+                    self.log("MIDI helper stopped, restarting it")
+                    self.swap(spawn_worker())
+                except Exception as e:
+                    self.error = str(e)
+                    time.sleep(3)
+                last = time.time()
+                continue
+            due = self.immediate or (self.changed_at and now - self.changed_at >= self.debounce) or now - last >= self.probe_secs
+            if not due:
+                continue
+            force, self.force_swap, self.immediate, self.changed_at, last = self.force_swap, False, False, 0.0, now
+            try:
+                probe = spawn_worker()
+            except Exception as e:
+                self.error = str(e)
+                continue
+            if force or probe.ports != self.w.ports:
+                self.log("MIDI devices changed: ports refreshed")
+                self.swap(probe)
+            else:
+                probe.quit()
+
+
+def watch_device_changes(callback):
+    """Windows only: calls callback() whenever Windows reports that a device appeared or went away."""
+    import ctypes
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    LRESULT = ctypes.c_ssize_t
+    WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+    class WNDCLASS(ctypes.Structure):
+        _fields_ = [("style", wintypes.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+                    ("hInstance", wintypes.HINSTANCE), ("hIcon", wintypes.HANDLE), ("hCursor", wintypes.HANDLE),
+                    ("hbrBackground", wintypes.HANDLE), ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR)]
+    user32.DefWindowProcW.restype = LRESULT
+    user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASS)]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_int, ctypes.c_int,
+                                       ctypes.c_int, ctypes.c_int, wintypes.HWND, wintypes.HANDLE, wintypes.HINSTANCE, wintypes.LPVOID]
+    user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+    kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
+
+    def proc(hwnd, msg, wp, lp):
+        if msg == 0x0219 and wp in (0x0007, 0x8000, 0x8004):     # WM_DEVICECHANGE: devnodes changed / arrival / removal
+            callback()
+        return user32.DefWindowProcW(hwnd, msg, wp, lp)
+    cb = WNDPROC(proc)
+    wc = WNDCLASS()
+    wc.lpfnWndProc, wc.hInstance, wc.lpszClassName = cb, kernel32.GetModuleHandleW(None), "MidiRouterDeviceWatch"
+    user32.RegisterClassW(ctypes.byref(wc))
+    user32.CreateWindowExW(0, wc.lpszClassName, wc.lpszClassName, 0, 0, 0, 0, 0, None, None, wc.hInstance, None)
+    msg = wintypes.MSG()
+    while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+
+
 class Slot:
     """One port connection (input or output) that is opened and closed as the device comes and goes."""
 
@@ -1073,7 +1415,7 @@ class App:
         self.artnet = ArtNet(self.lb, self.route_out)
         self.slots, self.cfg = {}, clean_cfg({})
         self.ports_in, self.ports_out, self.scan_error = [], [], ""
-        self.rev = 1
+        self.rev, self.gen = 1, 0
         self.wake = threading.Event()
         self.names = {}
 
@@ -1188,6 +1530,13 @@ class App:
             self.scan_error = str(e)
             return
         self.ports_in, self.ports_out = ins, outs
+        gen = getattr(self.backend, "generation", 0)
+        if gen != self.gen:                              # the MIDI helper was replaced: every open port is gone
+            self.gen = gen
+            for s in self.slots.values():
+                if s.connected:
+                    s.close()
+                    self.after_change(s, False)
         taken = {"in": set(), "out": set()}
         for s in self.slots.values():
             if s.connected:
@@ -1287,6 +1636,8 @@ class App:
                     x.sent = {}
                     x.refresh_all()
         elif a == "rescan":
+            if hasattr(self.backend, "request_refresh"):
+                self.backend.request_refresh(force_swap=True, immediate=True)
             self.wake.set()
         elif a == "panic":
             for t in self.cfg["targets"]:
@@ -1621,6 +1972,10 @@ def run_tray():
 
 def main():
     global APP, WEB_PORT
+    if "--midi-worker" in sys.argv:                       # helper process: nothing else may run here
+        i = sys.argv.index("--midi-worker")
+        worker_main(int(sys.argv[i + 1]), sys.argv[i + 2])
+        return
     if FROZEN or sys.stdout is None:
         sys.stdout = sys.stderr = open(os.path.join(CFG_DIR, "midi_router.log"), "w", buffering=1, encoding="utf-8")
     if "--demo" not in sys.argv and single_instance() is None:
@@ -1634,7 +1989,16 @@ def main():
         except ImportError:
             backend = NullBackend("python-rtmidi is not installed: run  pip install python-rtmidi")
             print(backend.error)
+        else:
+            if WINDOWS and "--inproc" not in sys.argv:
+                try:
+                    backend = ProcBackend()
+                    threading.Thread(target=watch_device_changes, args=(backend.notify_change,), daemon=True).start()
+                except Exception as e:
+                    print("MIDI helper unavailable, using the built-in MIDI:", e)
     APP = App(backend)
+    if isinstance(backend, ProcBackend):
+        backend.log = APP.sys_log
     cfg = {}
     if os.path.exists(CFG_PATH):
         try:

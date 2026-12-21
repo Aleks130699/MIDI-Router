@@ -330,8 +330,8 @@ async function poll(){
  try{
   S=await jget('/api/state');
   if(S.rev!==lastRev&&!dirty){cfg=await jget('/api/config');lastRev=S.rev;render()}
-  const sig=JSON.stringify([S.controllers.map(c=>[c.id,c.layer.id,c.layer.shift,c.layers]),S.ports,tab=='layers'?1:0]);
-  if(sig!==lastSig){lastSig=sig;if(tab=='layers'&&!learning&&!document.activeElement.matches('input,select'))render()}
+  const sig=JSON.stringify([tab=='layers'?S.controllers.map(c=>[c.id,c.layer.id,c.layer.shift,c.layers]):0,S.ports]);
+  if(sig!==lastSig&&!learning&&!document.activeElement.matches('input,select,textarea')){lastSig=sig;render()}
   updHead();updLive();checkLearn()
  }catch(e){const h=$('hdr');if(h)h.textContent=t('no connection')}
  setTimeout(poll,400)}
