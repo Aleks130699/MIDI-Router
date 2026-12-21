@@ -1,0 +1,343 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><link rel=icon href=/favicon.ico type=image/x-icon>
+<meta name=viewport content="width=device-width,initial-scale=1"><title>MIDI Router</title>
+<style>
+:root{--bg:#e9edf1;--fg:#151a20;--panel:#fafbfc;--line:#c3cbd3;--sig:#c98400;--dim:#6b7783;--bad:#c0392b;--ok:#1f8f4e;--in:#9a6200;--out:#1f8f4e}
+@media(prefers-color-scheme:dark){:root{--bg:#14181d;--fg:#e6eaee;--panel:#1c2229;--line:#303a44;--sig:#f0b232;--dim:#8a97a3;--bad:#e5645a;--ok:#4cd07d;--in:#f0b232;--out:#4cd07d}}
+*{box-sizing:border-box}
+body{font:15px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--fg);margin:0;padding:14px;max-width:1000px;margin-inline:auto}
+h1{font-size:18px;margin:4px 0 2px}h2{font-size:15px;margin:0 0 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}h3{font-size:14px;margin:14px 0 4px}
+.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;position:sticky;top:0;background:var(--bg);padding:6px 0;z-index:5}
+.chips{display:flex;gap:4px 14px;flex-wrap:wrap}.crow{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.crow>b{font-size:13px;color:var(--dim);margin-right:2px}.nav{margin-left:auto;display:flex;gap:6px;align-items:center}
+.chip{font:inherit;font-size:13px;font-weight:600;padding:5px 12px;border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--fg);cursor:pointer}
+.chip.on{background:var(--sig);border-color:var(--sig);color:#14181d}.chip.sh.on{background:var(--ok);border-color:var(--ok)}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:6px 0 10px}
+.tab{font:inherit;font-weight:600;font-size:14px;padding:7px 14px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0;background:transparent;color:var(--dim);cursor:pointer}
+.tab.on{background:var(--panel);color:var(--fg);border-color:var(--line);margin-bottom:-1px}
+.p{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin:10px 0}
+.u,.dim{color:var(--dim);font-size:13px}.bad{color:var(--bad)}.gr{color:var(--ok)}.w2{color:var(--sig)}
+.d{display:inline-block;width:10px;height:10px;border-radius:50%;border:2px solid var(--dim);flex:none}.d.on{background:var(--sig);border-color:var(--sig)}.d.err{background:var(--bad);border-color:var(--bad)}.d.ok{background:var(--ok);border-color:var(--ok)}
+label{display:inline-flex;flex-direction:column;margin:8px 12px 0 0;font-size:13px;color:var(--dim)}label.ck{flex-direction:row;align-items:center;gap:6px}
+input,select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:5px 7px;max-width:100%}
+input.num{width:64px}input.wide,select.wide{width:300px}input[type=checkbox]{width:auto}select.ch{width:72px}select.tp{width:98px}select.tg{width:130px}
+button{font:inherit;font-weight:600;padding:8px 18px;border:0;border-radius:5px;background:var(--sig);color:#14181d;cursor:pointer}
+button.sec{background:transparent;color:var(--fg);border:1px solid var(--line)}button.s{padding:3px 10px;font-size:13px}
+button.save.dirty{outline:2px solid var(--bad);outline-offset:2px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--sig);outline-offset:2px}
+.mrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px 0;border-top:1px solid var(--line)}.mrow:first-of-type{border-top:0}.mrow.off{opacity:.55}
+.mrow .ar{color:var(--dim);font-weight:700}.opts{flex-basis:100%;padding:2px 0 6px 26px;display:none}.opts.open{display:block}
+.side{display:flex;flex-direction:column;gap:4px;min-width:150px}.cols{display:flex;gap:14px;align-items:flex-start}.cols>.main{flex:1;min-width:0}
+.side button{text-align:left}.side button.sel{background:var(--sig);color:#14181d;border-color:var(--sig)}
+@media(max-width:700px){.cols{flex-direction:column}.side{flex-direction:row;flex-wrap:wrap;min-width:0}}
+#learn{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;background:var(--sig);color:#14181d;padding:10px 16px;border-radius:8px;font-weight:600;display:none;z-index:10;box-shadow:0 4px 18px #0006;gap:12px;align-items:center}
+#ban{border-color:var(--bad);color:var(--bad);display:none}
+table.log{width:100%;border-collapse:collapse;font:12.5px/1.35 ui-monospace,Consolas,monospace}
+table.log td{padding:1px 8px 1px 0;white-space:nowrap}table.log td.tx{white-space:normal;width:100%}
+.ev-in td.ar{color:var(--in)}.ev-out td.ar{color:var(--out)}.ev-sys{color:var(--dim)}.hx{color:var(--dim)}
+#logbox{height:60vh;overflow:auto;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:6px 8px}
+.tb{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.tb label{margin:0;flex-direction:row;align-items:center;gap:5px}
+</style></head><body>
+<div id=app></div>
+<div id=learn><span id=learntx></span><button id=learnbtn class="sec s" onclick="cancelLearn()">Cancel</button></div>
+<script>
+const $=i=>document.getElementById(i);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const RU={
+'Devices':'Устройства','Layers':'Слои','Controls':'Кнопки слоёв','Art-Net → MIDI':'Art-Net → MIDI','Monitor':'Монитор','Settings':'Настройки',
+'Apply & save':'Применить и сохранить','Saved':'Сохранено','Shift':'Shift','Controller':'Пульт','Programs':'Программы','Program':'Программа',
+'MIDI input (from the controller)':'MIDI-вход (от пульта)','MIDI output (LEDs, motor faders)':'MIDI-выход (подсветка, моторные фейдеры)',
+'— none —':'— нет —','not connected':'не подключено','waiting for the device':'ждём устройство','connected':'подключено',
+'Plug the controller in at any time: the router connects to it by itself and restores the LEDs of the active layer.':'Пульт можно подключить в любой момент: роутер сам подключится и восстановит подсветку активного слоя.',
+'Router → program (send)':'Роутер → программа (отправка)','Program → router (feedback)':'Программа → роутер (фидбек)',
+'With loopMIDI create two ports per program: one the program listens to, one it sends feedback to.':'В loopMIDI на каждую программу создайте два порта: один программа слушает, в другой отправляет фидбек.',
+'Name':'Имя','Remove':'Удалить','+ Program':'+ Программа','All notes off':'Все ноты выкл.','Rescan ports':'Обновить порты','Resend to controller':'Отправить пульту заново',
+'Feedback':'Фидбек','Stored feedback values':'Хранится значений фидбека','Clear stored feedback':'Очистить сохранённый фидбек',
+'Blank unknown LEDs on layer change':'Гасить неизвестные индикаторы при смене слоя','Ignore feedback on a fader for (ms) after you touched it':'Игнорировать фидбек на фейдер после касания (мс)',
+'Pause between MIDI messages to the controller (ms)':'Пауза между MIDI-сообщениями пульту (мс)',
+'Detected MIDI ports':'Найденные MIDI-порты','Inputs':'Входы','Outputs':'Выходы','none':'нет',
+'Global (always active)':'Глобальные (всегда активны)','Layer':'Слой','+ Layer':'+ Слой','Duplicate':'Дублировать','Delete layer':'Удалить слой','Make active':'Сделать активным','active':'активен',
+'Pass unmapped messages to':'Неназначенные сообщения отправлять в','(nothing)':'(никуда)','Normal mappings':'Обычные назначения','Mappings while Shift is held':'Назначения при зажатом Shift',
+'Checked first while Shift is held; anything not found here falls back to the normal mappings.':'При зажатом Shift ищутся сначала здесь; чего здесь нет — берётся из обычных.',
+'Global mappings work on every layer, after the layer\'s own.':'Глобальные назначения работают на всех слоях, после назначений самого слоя.',
+'no mappings':'нет назначений','+ Mapping':'+ Назначение','+ Learn mapping':'+ Назначение по нажатию','Learn':'Запомнить','Learn from the controller':'Запомнить с пульта','Learn from the program':'Запомнить с программы',
+'Options':'Параметры','Same':'Как есть','any':'любой','same':'тот же','Note':'Нота','CC':'CC','Pitch bend':'Pitch bend','Pressure':'Давление','Poly pressure':'Poly pressure',
+'Input range':'Диапазон входа','Output range':'Диапазон выхода','min':'мин','max':'макс','Invert':'Инвертировать','Remember value for feedback':'Запоминать значение для фидбека',
+'Mapping name':'Название назначения','(none)':'(нет)',
+'Buttons that switch layers or act as Shift. They are never forwarded to the programs.':'Кнопки, которые переключают слои или работают как Shift. Программам они не передаются.',
+'Go to layer':'Перейти на слой','Next layer':'Следующий слой','Previous layer':'Предыдущий слой','Shift':'Shift','Layer while held':'Слой пока зажата',
+'hold':'пока зажата','toggle':'вкл/выкл','LED':'LED','on':'вкл','off':'выкл','+ Control':'+ Кнопка','+ Learn control':'+ Кнопка по нажатию','no controls yet':'кнопок пока нет',
+'Listen for Art-Net':'Принимать Art-Net','Network interface':'Сетевой интерфейс','Universes being received':'Принимаемые universe','nothing received':'ничего не принимается','listening':'слушаем','not listening':'не слушаем',
+'Rules':'Правила','+ Rule':'+ Правило','+ Learn rule':'+ Правило по движению','Uni':'Uni','Channel':'Канал','Count':'Кол-во','To':'Куда','continuous':'плавно','threshold':'порог','Threshold':'Порог','MIDI ch':'MIDI-кан.','Number':'Номер',
+'Channels become faders/knobs or buttons. Universe is 0-based (0 = 0:0:0). Only changes are sent.':'Каналы становятся фейдерами/крутилками или кнопками. Universe с нуля (0 = 0:0:0). Отправляются только изменения.',
+'Pause':'Пауза','Resume':'Продолжить','Clear':'Очистить','Input':'Вход','Output':'Выход','System':'Система','All ports':'Все порты','filter text':'фильтр по тексту','Auto-scroll':'Автопрокрутка','messages':'сообщений',
+'Web access':'Веб-доступ','Allow access from other devices':'Разрешить доступ с других устройств','Password for other devices (empty = none)':'Пароль для других устройств (пусто = без пароля)','Set password':'Задать пароль','Open from':'Открыть с',
+'Start with Windows':'Запускать вместе с Windows','Backup':'Резервная копия','Export settings':'Экспорт настроек','Import settings':'Импорт настроек','Language':'Язык','Config folder':'Папка настроек','Version':'Версия',
+'Imported. Check it and press "Apply & save".':'Импортировано. Проверьте и нажмите «Применить и сохранить».','Not a valid settings file':'Это не файл настроек',
+'Waiting for a MIDI message… press a button or move a fader.':'Ждём MIDI-сообщение… нажмите кнопку или подвиньте фейдер.','Waiting for a message from the program…':'Ждём сообщение от программы…','Waiting for Art-Net: move a fader on the console.':'Ждём Art-Net: подвиньте фейдер на пульте.','Cancel':'Отмена',
+'no connection':'нет связи','Unsaved changes':'Есть несохранённые изменения','This PC only':'Только этот ПК','Delete':'Удалить','Test':'Тест','Backend':'MIDI-библиотека',
+'Layer buttons light up on the controller':'Кнопки слоёв подсвечиваются на пульте','LED on / off values':'Значения LED вкл / выкл','Mapping':'Назначение','Rule':'Правило','Loading…':'Загрузка…','Controllers':'Пульты','+ Controller':'+ Пульт','Each controller has its own layers, Shift, buttons and mappings.':'У каждого пульта свои слои, Shift, кнопки и назначения.','Also move faders you touched to 0 if the new layer has no value for them':'Фейдеры, которые вы двигали, тоже уводить в 0, если у нового слоя для них нет значения','How to switch a note LED off':'Как гасить диод-ноту','Like the program does (auto)':'Как это делает программа (авто)','Note On, velocity 0':'Note On, velocity 0','Note Off':'Note Off'};
+let LANG=(()=>{try{return localStorage.getItem('mrLang')}catch(e){return null}})()||((navigator.language||'').startsWith('ru')?'ru':'en');
+const t=s=>(LANG=='ru'&&RU[s])||s;
+const TYPES=['note','cc','pc','pb','cp','pp'],TL={note:'Note',cc:'CC',pc:'Program',pb:'Pitch bend',cp:'Pressure',pp:'Poly pressure'};
+const NN=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'],noteName=n=>NN[n%12]+(Math.floor(n/12)-1);
+let cfg=null,S=null,tab='devices',dirty=false,sel=0,cx=0,lastRev=-1,learning=null,openRows={},LOG=[],logLast=0,paused=false,
+ mf={in:true,out:true,sys:true,port:'',text:'',scroll:true};
+const rid=()=>Math.random().toString(16).slice(2,10);
+const jget=async u=>(await fetch(u)).json(),jpost=async(u,b)=>(await fetch(u,{method:'POST',body:JSON.stringify(b)})).json(),act=b=>jpost('/api/action',b);
+const get=p=>p.split('.').reduce((o,k)=>o[k],cfg);
+const CT=()=>{if(cx>=cfg.controllers.length)cx=cfg.controllers.length-1;return cfg.controllers[cx]},CB=()=>'controllers.'+(CT(),cx);
+const newLayer=n=>({id:rid(),name:t('Layer')+' '+n,default_target:'',maps:[],shift_maps:[]});
+function ctlPicker(){
+ if(cfg.controllers.length<2)return '';
+ return `<div class=crow style="margin:0 0 8px"><b>${t('Controller')}:</b>${cfg.controllers.map((c,i)=>`<button class="chip ${cx==i?'on':''}" onclick="cx=${i};sel=0;render()">${esc(c.name)}</button>`).join('')}</div>`}
+const markDirty=()=>{dirty=true;const b=$('savebtn');if(b)b.classList.add('dirty')};
+const normPort=n=>(S&&S.web.windows?n.replace(/\s+\d+$/,''):n.replace(/\s+\d+:\d+$/,'')).trim().toLowerCase();
+
+/* ---------- generic field binding: <input data-p="path.to.value" data-k="kind"> ---------- */
+function setp(el){
+ const p=el.dataset.p.split('.'),k=p.pop(),o=p.reduce((a,x)=>a[x],cfg),ty=el.dataset.k||'s';
+ let v=ty=='b'?el.checked:el.value;
+ if(ty=='i'){v=parseInt(v,10);if(isNaN(v))v=0}
+ else if(ty=='n'||ty=='c'){v=v===''?null:parseInt(v,10);if(v!==null&&isNaN(v))v=null}
+ if(k=='type'&&(p[p.length-1]=='src'||p[p.length-1]=='dst')&&ty=='s'){
+  const m=p.slice(0,-1).reduce((a,x)=>a[x],cfg);
+  if(p[p.length-1]=='src'){if(m.dst.type==o.type)m.dst.type=v;if(v=='pb'||v=='cp'){o.num=0;o.num_to=null}m.echo=['cc','pb','cp','pp'].includes(v)}
+  else if(v=='pb'||v=='cp')o.num=null}
+ o[k]=v;markDirty();
+ const cm=/^controllers\.(\d+)\.in$/.exec(el.dataset.p);
+ if(cm&&v&&!cfg.controllers[+cm[1]].out){const w=normPort(v),m=(S.ports.out||[]).find(x=>normPort(x)==w);if(m){cfg.controllers[+cm[1]].out=m;render();return}}
+ if(el.dataset.r)render()}
+document.addEventListener('change',e=>{const el=e.target;if(el.dataset&&el.dataset.p)setp(el)});
+
+const opt=(v,l,cur)=>`<option value="${esc(v)}" ${String(v)===String(cur==null?'':cur)?'selected':''}>${esc(l)}</option>`;
+const selT=(p,list,cur,r,cls='')=>`<select class="${cls}" data-p="${p}" data-k=s ${r?'data-r=1':''}>${list.map(x=>opt(x[0],x[1],cur)).join('')}</select>`;
+const typeSel=(p,cur)=>selT(p,TYPES.map(x=>[x,t(TL[x])]),cur,1,'tp');
+const chSel=(p,cur,any)=>`<select class=ch data-p="${p}" data-k=c><option value="" ${cur==null?'selected':''}>${esc(t(any))}</option>${[...Array(16)].map((_,i)=>opt(i+1,i+1,cur)).join('')}</select>`;
+const chReq=(p,cur)=>`<select class=ch data-p="${p}" data-k=i>${[...Array(16)].map((_,i)=>opt(i+1,i+1,cur)).join('')}</select>`;
+const numI=(p,v,lo,hi,k,ph)=>`<input class=num type=number data-p="${p}" data-k=${k||'i'} min=${lo} max=${hi} value="${v==null?'':v}" placeholder="${esc(ph?t(ph):'')}">`;
+const tgtSel=(p,cur,withCtl)=>{const l=[['',t('(none)')],...(withCtl?cfg.controllers.map(c=>['c_'+c.id,c.name]):[]),...cfg.targets.map(x=>[x.id,x.name])];if(cur&&!l.some(x=>x[0]==cur))l.push([cur,'?']);return selT(p,l,cur,0,'tg')};
+const portSel=(p,kind,cur)=>{const l=S?S.ports[kind]:[];return `<select class=wide data-p="${p}" data-k=s>${opt('',t('— none —'),cur)}${l.map(x=>opt(x,x,cur)).join('')}${cur&&!l.includes(cur)?opt(cur,cur+' ('+t('not connected')+')',cur):''}</select>`};
+const layerSel=(p,cur)=>selT(p,[['',t('(none)')],...CT().layers.map(l=>[l.id,l.name])],cur,0,'tg');
+
+/* ---------- chrome ---------- */
+const TABS=[['devices','Devices'],['layers','Layers'],['controls','Controls'],['artnet','Art-Net → MIDI'],['monitor','Monitor'],['settings','Settings']];
+function render(){
+ if(!cfg){$('app').innerHTML='<div class=p>'+t('Loading…')+'</div>';return}
+ $('app').innerHTML=`<div class=top><h1>MIDI Router</h1><div class=chips id=chips></div><span class=nav>
+ <select id=lang onchange="setLang(this.value)" style="width:auto"><option value=en ${LANG=='en'?'selected':''}>EN</option><option value=ru ${LANG=='ru'?'selected':''}>RU</option></select>
+ <span id=ok class=u></span><button id=savebtn class="save ${dirty?'dirty':''}" onclick="save()">${t('Apply & save')}</button></span></div>
+ <div id=ban class=p></div><div id=hdr class=u></div>
+ <div class=tabs>${TABS.map(x=>`<button class="tab ${tab==x[0]?'on':''}" onclick="go('${x[0]}')">${t(x[1])}</button>`).join('')}</div>
+ <div id=body>${({devices:vDevices,layers:vLayers,controls:vControls,artnet:vArtnet,monitor:vMonitor,settings:vSettings})[tab]()}</div>`;
+ updHead();updLive();if(tab=='monitor')renderLog()}
+const go=x=>{tab=x;render()};
+function setLang(l){LANG=l;try{localStorage.setItem('mrLang',l)}catch(e){}render()}
+async function save(){
+ const r=await jpost('/api/config',cfg);
+ if(r.ok){cfg=r.cfg;dirty=false;$('ok').textContent=t('Saved');render();setTimeout(()=>{const o=$('ok');if(o)o.textContent=''},3000)}else alert(r.error)}
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+const rm=(base,i)=>{get(base).splice(i,1);markDirty();render()};
+const mv=(base,i,d)=>{const a=get(base),j=i+d;if(j<0||j>=a.length)return;[a[i],a[j]]=[a[j],a[i]];markDirty();render()};
+const togg=id=>{openRows[id]=!openRows[id];const e=$('o_'+id);if(e)e.classList.toggle('open',!!openRows[id])};
+
+/* ---------- learn ---------- */
+async function learn(from,cb,tid){
+ const r=await act({a:'learn',from,tid:tid||'',cid:cfg.controllers.length?CT().id:''});learning={id:r.id,cb,from};
+ $('learntx').textContent=t(from=='artnet'?'Waiting for Art-Net: move a fader on the console.':from=='target'?'Waiting for a message from the program…':'Waiting for a MIDI message… press a button or move a fader.');
+ $('learn').style.display='flex'}
+async function cancelLearn(){learning=null;$('learn').style.display='none';await act({a:'learn_cancel'})}
+function checkLearn(){
+ if(!learning)return;
+ if(!S.learn||S.learn.id!==learning.id){return}
+ if(S.learn.msg){const m=S.learn.msg,cb=learning.cb;learning=null;$('learn').style.display='none';act({a:'learn_cancel'});cb(m);markDirty();render()}}
+
+/* ---------- Devices ---------- */
+function slotRow(id,label,kind,p,cur){return `<label>${label}${portSel(p,kind,cur)}</label><div class=u id="st_${id}"></div>`}
+function vDevices(){
+ return `<h3 style="margin-top:4px">${t('Controllers')}</h3><div class=u>${t('Plug the controller in at any time: the router connects to it by itself and restores the LEDs of the active layer.')} ${t('Each controller has its own layers, Shift, buttons and mappings.')}</div>
+ ${cfg.controllers.map((c,i)=>`<div class=p><h2><i class=d id=d_c_${c.id}></i><input data-p="controllers.${i}.name" value="${esc(c.name)}" style="font-weight:650" aria-label="${t('Name')}">
+ <span style="margin-left:auto">${cfg.controllers.length>1?`<button class="sec s" onclick="delController(${i})">${t('Remove')}</button>`:''}</span></h2>
+ <label>${t('MIDI input (from the controller)')}${portSel(`controllers.${i}.in`,'in',c.in)}</label><div class=u id=st_c_${c.id}_in></div>
+ <label>${t('MIDI output (LEDs, motor faders)')}${portSel(`controllers.${i}.out`,'out',c.out)}</label><div class=u id=st_c_${c.id}_out></div></div>`).join('')}
+ <div><button class=s onclick="addController()">${t('+ Controller')}</button></div>
+ <h3>${t('Programs')}</h3><div class=u>${t('With loopMIDI create two ports per program: one the program listens to, one it sends feedback to.')}</div>
+ ${cfg.targets.map((x,i)=>`<div class=p><h2><i class=d id=d_${x.id}></i><input data-p="targets.${i}.name" value="${esc(x.name)}" style="font-weight:650" aria-label="${t('Name')}">
+ <span style="margin-left:auto"><button class="sec s" onclick="rm('targets',${i})">${t('Remove')}</button></span></h2>
+ <label>${t('Router → program (send)')}${portSel(`targets.${i}.out`,'out',x.out)}</label><div class=u id="st_${x.id}_out"></div>
+ <label>${t('Program → router (feedback)')}${portSel(`targets.${i}.in`,'in',x.in)}</label><div class=u id="st_${x.id}_in"></div></div>`).join('')}
+ <div><button onclick="addTarget()">${t('+ Program')}</button> <button class=sec onclick="act({a:'panic'})">${t('All notes off')}</button>
+ <button class=sec onclick="act({a:'rescan'})">${t('Rescan ports')}</button> <button class=sec onclick="act({a:'refresh'})">${t('Resend to controller')}</button></div>
+ <div class=p><h2>${t('Feedback')}</h2><div class=u>${t('Stored feedback values')}: <b id=fbn>0</b></div>
+ <label class=ck><input type=checkbox data-p=options.clear_unknown data-k=b ${cfg.options.clear_unknown?'checked':''}> ${t('Blank unknown LEDs on layer change')}</label><br>
+ <label class=ck><input type=checkbox data-p=options.clear_faders data-k=b ${cfg.options.clear_faders?'checked':''}> ${t('Also move faders you touched to 0 if the new layer has no value for them')}</label><br>
+ <label>${t('Ignore feedback on a fader for (ms) after you touched it')}<input class=num type=number min=0 max=2000 data-p=options.touch_guard_ms data-k=i value="${cfg.options.touch_guard_ms}"></label>
+ <label>${t('How to switch a note LED off')}${selT('options.note_off',[['auto',t('Like the program does (auto)')],['on0',t('Note On, velocity 0')],['off',t('Note Off')]],cfg.options.note_off,0)}</label>
+ <label>${t('Pause between MIDI messages to the controller (ms)')}<input class=num type=number min=0 max=50 data-p=options.pace_ms data-k=i value="${cfg.options.pace_ms}"></label><br><br>
+ <button class="sec s" onclick="if(confirm('?'))act({a:'clear_fb',cid:'all'})">${t('Clear stored feedback')}</button></div>
+ <details class=p><summary>${t('Detected MIDI ports')}</summary><div class=u>${t('Inputs')}: ${esc((S&&S.ports.in||[]).join(' · ')||t('none'))}<br>${t('Outputs')}: ${esc((S&&S.ports.out||[]).join(' · ')||t('none'))}</div></details>`}
+function addController(){const n=cfg.controllers.length+1;cfg.controllers.push({id:rid(),name:t('Controller')+' '+n,in:'',out:'',layers:[newLayer(1)],global_maps:[],controls:[]});cx=cfg.controllers.length-1;sel=0;markDirty();render()}
+function delController(i){if(cfg.controllers.length<2||!confirm(t('Remove')+' '+cfg.controllers[i].name+'?'))return;cfg.controllers.splice(i,1);cx=0;sel=0;markDirty();render()}
+function addTarget(){cfg.targets.push({id:rid(),name:t('Program')+' '+(cfg.targets.length+1),in:'',out:''});markDirty();render()}
+const slotTxt=i=>i.connected?`<span class=gr>● ${esc(i.name)}</span> · ${i.rate}/s`:`<span class=bad>○ ${t(i.want?'not connected':'waiting for the device')}</span>${i.error?' · '+esc(i.error):''}`;
+const setDot=(id,i,w)=>{const e=$(id);if(e)e.className='d '+(!w?'':i.connected?'ok':'err')};
+
+/* ---------- mappings ---------- */
+const firstT=()=>cfg.targets.length?cfg.targets[0].id:'';
+function newMap(){return {id:rid(),name:'',enabled:true,src:{type:'cc',ch:null,num:0,num_to:null},dst:{target:firstT(),type:'cc',ch:null,num:null},scale:{in_min:null,in_max:null,out_min:null,out_max:null},invert:false,echo:true}}
+function mapRow(base,i){
+ const m=get(base),s=m.src,d=m.dst,sn=s.type=='pb'||s.type=='cp',dn=d.type=='pb'||d.type=='cp',sc=m.scale;
+ return `<div class="mrow ${m.enabled?'':'off'}"><input type=checkbox data-p="${base}.enabled" data-k=b ${m.enabled?'checked':''}>
+ <button class="sec s" title="${t('Learn from the controller')}" onclick="learnSrc('${base}')">◉</button>
+ ${typeSel(base+'.src.type',s.type)}${chSel(base+'.src.ch',s.ch,'any')}${sn?'':numI(base+'.src.num',s.num,0,127)+'<span class=u>'+(s.type=='note'?noteName(s.num):'')+'</span><span class=u>…</span>'+numI(base+'.src.num_to',s.num_to,0,127,'n')}
+ <span class=ar>→</span>${tgtSel(base+'.dst.target',d.target)}${typeSel(base+'.dst.type',d.type)}${chSel(base+'.dst.ch',d.ch,'same')}${dn?'':numI(base+'.dst.num',d.num,0,127,'n','same')}
+ <button class="sec s" title="${t('Learn from the program')}" onclick="learnDst('${base}')">◉</button>
+ <button class="sec s" onclick="togg('${m.id}')">⚙</button><button class="sec s" onclick="rm('${base.replace(/\.\d+$/,'')}',${i})">✕</button>
+ <div class="opts ${openRows[m.id]?'open':''}" id=o_${m.id}>
+ <label>${t('Mapping name')}<input data-p="${base}.name" value="${esc(m.name)}"></label>
+ <label>${t('Input range')}<span>${numI(base+'.scale.in_min',sc.in_min,0,16383,'n','min')} ${numI(base+'.scale.in_max',sc.in_max,0,16383,'n','max')}</span></label>
+ <label>${t('Output range')}<span>${numI(base+'.scale.out_min',sc.out_min,0,16383,'n','min')} ${numI(base+'.scale.out_max',sc.out_max,0,16383,'n','max')}</span></label><br>
+ <label class=ck><input type=checkbox data-p="${base}.invert" data-k=b ${m.invert?'checked':''}> ${t('Invert')}</label>
+ <label class=ck><input type=checkbox data-p="${base}.echo" data-k=b ${m.echo?'checked':''}> ${t('Remember value for feedback')}</label></div></div>`}
+function mapList(base,title,hint){
+ const L=get(base);
+ return `<div class=p><h2>${title}</h2><div class=u>${hint||''}</div>${L.map((m,i)=>mapRow(base+'.'+i,i)).join('')||'<div class=u style="padding:6px 0">'+t('no mappings')+'</div>'}
+ <div style="margin-top:8px"><button class=s onclick="addMap('${base}')">${t('+ Mapping')}</button> <button class="sec s" onclick="learnMap('${base}')">${t('+ Learn mapping')}</button></div></div>`}
+function addMap(base){get(base).push(newMap());markDirty();render()}
+function learnMap(base){learn('controller',msg=>{const m=newMap();m.src={type:msg.t,ch:msg.ch,num:msg.n,num_to:null};m.dst.type=msg.t;m.dst.num=['pb','cp'].includes(msg.t)?null:msg.n;m.echo=['cc','pb','cp','pp'].includes(msg.t);get(base).push(m)})}
+function learnSrc(base){learn('controller',msg=>{const m=get(base);m.src.type=msg.t;m.src.ch=msg.ch;m.src.num=msg.n;m.src.num_to=null;if(!['pb','cp'].includes(msg.t)){m.src.num=msg.n}else m.src.num=0;m.echo=['cc','pb','cp','pp'].includes(msg.t)})}
+function learnDst(base){const m=get(base);learn('target',msg=>{m.dst.target=msg.target||m.dst.target;m.dst.type=msg.t;m.dst.ch=msg.ch;m.dst.num=['pb','cp'].includes(msg.t)?null:msg.n},m.dst.target)}
+
+/* ---------- Layers ---------- */
+function vLayers(){
+ const LY=CT().layers,CBs=CB();
+ if(sel>=LY.length)sel=LY.length-1;
+ const sc=S&&S.controllers.find(c=>c.id==CT().id),act_=sc?sc.layer.id:'';
+ const side=`<div class=side><button class="sec ${sel<0?'sel':''}" onclick="sel=-1;render()">${t('Global (always active)')}</button>${LY.map((l,i)=>`<button class="sec ${sel==i?'sel':''}" onclick="sel=${i};render()">${act_==l.id?'● ':''}${esc(l.name)}</button>`).join('')}<button class=s onclick="addLayer()">${t('+ Layer')}</button></div>`;
+ let main;
+ if(sel<0)main=mapList(CBs+'.global_maps',t('Global (always active)'),t('Global mappings work on every layer, after the layer\'s own.'));
+ else{const L=LY[sel],b=CBs+'.layers.'+sel;
+  main=`<div class=p><h2><input data-p="${b}.name" value="${esc(L.name)}" style="font-weight:650;font-size:16px" aria-label="${t('Name')}"><span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
+  <button class="sec s" onclick="act({a:'layer',cid:'${CT().id}',id:'${L.id}'})">${t('Make active')}</button>
+  <button class="sec s" onclick="mv(CB()+'.layers',${sel},-1);sel=Math.max(0,sel-1);render()">▲</button><button class="sec s" onclick="mv(CB()+'.layers',${sel},1);sel=Math.min(CT().layers.length-1,sel+1);render()">▼</button>
+  <button class="sec s" onclick="dupLayer(${sel})">${t('Duplicate')}</button><button class="sec s" onclick="delLayer(${sel})">${t('Delete layer')}</button></span></h2>
+  <label>${t('Pass unmapped messages to')}${tgtSel(b+'.default_target',L.default_target)}</label>
+  <button class="sec s" style="margin-left:8px" onclick="act({a:'clear_fb',cid:'${CT().id}',layer:'${L.id}'})">${t('Clear stored feedback')}</button></div>
+  ${mapList(b+'.maps',t('Normal mappings'),'')}${mapList(b+'.shift_maps',t('Mappings while Shift is held'),t('Checked first while Shift is held; anything not found here falls back to the normal mappings.'))}`}
+ return ctlPicker()+`<div class=cols>${side}<div class=main>${main}</div></div>`}
+function addLayer(){const L=CT().layers;L.push(newLayer(L.length+1));sel=L.length-1;markDirty();render()}
+function dupLayer(i){const c=JSON.parse(JSON.stringify(CT().layers[i]));c.id=rid();c.name+=' 2';[...c.maps,...c.shift_maps].forEach(m=>m.id=rid());CT().layers.splice(i+1,0,c);sel=i+1;markDirty();render()}
+function delLayer(i){if(CT().layers.length<2){return}if(!confirm(t('Delete layer')+'?'))return;CT().layers.splice(i,1);sel=Math.max(0,i-1);markDirty();render()}
+
+/* ---------- Controls ---------- */
+const ACTL=()=>[['goto',t('Go to layer')],['next',t('Next layer')],['prev',t('Previous layer')],['shift',t('Shift')],['hold_layer',t('Layer while held')]];
+function ctrlRow(i){
+ const c=CT().controls[i],b=CB()+'.controls.'+i,gl=c.action=='goto'||c.action=='hold_layer';
+ return `<div class=mrow><button class="sec s" onclick="learnCtl(${i})" title="${t('Learn')}">◉</button>
+ ${selT(b+'.type',[['note',t('Note')],['cc',t('CC')],['pc',t('Program')]],c.type,1,'tp')}${chSel(b+'.ch',c.ch,'any')}${numI(b+'.num',c.num,0,127)}<span class=u>${c.type=='note'?noteName(c.num):''}</span>
+ <span class=ar>→</span>${selT(b+'.action',ACTL(),c.action,1)}${gl?layerSel(b+'.layer',c.layer):''}
+ ${c.action=='shift'?selT(b+'.mode',[['hold',t('hold')],['toggle',t('toggle')]],c.mode):''}
+ ${c.type!='pc'&&c.action!='next'&&c.action!='prev'?`<label class=ck><input type=checkbox data-p="${b}.led" data-k=b ${c.led?'checked':''}> ${t('LED')}</label>${numI(b+'.led_on',c.led_on,0,127)}<span class=u>/</span>${numI(b+'.led_off',c.led_off,0,127)}`:''}
+ <button class="sec s" onclick="rm(CB()+'.controls',${i})">✕</button></div>`}
+function vControls(){
+ return ctlPicker()+`<div class=p><h2>${t('Controls')}</h2><div class=u>${t('Buttons that switch layers or act as Shift. They are never forwarded to the programs.')}</div>
+ ${CT().controls.map((c,i)=>ctrlRow(i)).join('')||'<div class=u style="padding:6px 0">'+t('no controls yet')+'</div>'}
+ <div style="margin-top:8px"><button class=s onclick="addCtl()">${t('+ Control')}</button> <button class="sec s" onclick="learnNewCtl()">${t('+ Learn control')}</button></div></div>`}
+const newCtl=()=>({id:rid(),name:'',type:'note',ch:null,num:0,action:'goto',layer:CT().layers[0].id,mode:'hold',led:true,led_on:127,led_off:0});
+function addCtl(){CT().controls.push(newCtl());markDirty();render()}
+function learnNewCtl(){learn('controller',m=>{const c=newCtl();c.type=['note','cc','pc'].includes(m.t)?m.t:'note';c.ch=m.ch;c.num=m.n;const used=new Set(CT().controls.filter(x=>x.action=='goto').map(x=>x.layer));c.layer=(CT().layers.find(l=>!used.has(l.id))||CT().layers[0]).id;CT().controls.push(c)})}
+function learnCtl(i){learn('controller',m=>{const c=CT().controls[i];if(['note','cc','pc'].includes(m.t)){c.type=m.t;c.ch=m.ch;c.num=m.n}})}
+
+/* ---------- Art-Net ---------- */
+function newRule(){return {id:rid(),name:'',enabled:true,uni:0,ch:1,count:1,dst:{target:firstT(),type:'cc',ch:1,num:0},mode:'continuous',threshold:128,in_min:null,in_max:null,out_min:null,out_max:null}}
+function ruleRow(i){
+ const r=cfg.artnet.rules[i],b='artnet.rules.'+i,d=r.dst,nn=d.type=='pb'||d.type=='cp';
+ return `<div class="mrow ${r.enabled?'':'off'}"><input type=checkbox data-p="${b}.enabled" data-k=b ${r.enabled?'checked':''}>
+ <button class="sec s" onclick="learnRule(${i})" title="${t('Learn')}">◉</button>
+ <span class=u>${t('Uni')}</span>${numI(b+'.uni',r.uni,0,32767)}<span class=u>${t('Channel')}</span>${numI(b+'.ch',r.ch,1,512)}<span class=u>×</span>${numI(b+'.count',r.count,1,128)}
+ <span class=ar>→</span>${tgtSel(b+'.dst.target',d.target,1)}${typeSel(b+'.dst.type',d.type)}${chReq(b+'.dst.ch',d.ch)}${nn?'':numI(b+'.dst.num',d.num,0,127)}
+ ${selT(b+'.mode',[['continuous',t('continuous')],['threshold',t('threshold')]],r.mode,1,'tp')}${r.mode=='threshold'?`<span class=u>≥</span>${numI(b+'.threshold',r.threshold,1,255)}`:''}
+ <button class="sec s" onclick="togg('${r.id}')">⚙</button><button class="sec s" onclick="rm('artnet.rules',${i})">✕</button>
+ <div class="opts ${openRows[r.id]?'open':''}" id=o_${r.id}><label>${t('Input range')}<span>${numI(b+'.in_min',r.in_min,0,255,'n','min')} ${numI(b+'.in_max',r.in_max,0,255,'n','max')}</span></label>
+ <label>${t('Output range')}<span>${numI(b+'.out_min',r.out_min,0,16383,'n','min')} ${numI(b+'.out_max',r.out_max,0,16383,'n','max')}</span></label></div></div>`}
+function vArtnet(){
+ const a=cfg.artnet,ips=((S&&S.web.urls)||[]).map(u=>u.replace(/^http:\/\//,'').replace(/:\d+$/,''));
+ return `<div class=p><h2><i class=d id=d_art></i>${t('Art-Net → MIDI')}</h2>
+ <label class=ck><input type=checkbox data-p=artnet.enabled data-k=b ${a.enabled?'checked':''}> ${t('Listen for Art-Net')}</label>
+ <label>${t('Network interface')}<input class=wide list=ifl data-p=artnet.iface data-k=s value="${esc(a.iface)}"></label><datalist id=ifl><option value="0.0.0.0">${ips.map(x=>`<option value="${x}">`).join('')}</datalist>
+ <div class=u id=artst style="margin-top:6px"></div><div class=u id=artunis></div></div>
+ <div class=p><h2>${t('Rules')}</h2><div class=u>${t('Channels become faders/knobs or buttons. Universe is 0-based (0 = 0:0:0). Only changes are sent.')}</div>
+ ${a.rules.map((r,i)=>ruleRow(i)).join('')}
+ <div style="margin-top:8px"><button class=s onclick="cfg.artnet.rules.push(newRule());markDirty();render()">${t('+ Rule')}</button> <button class="sec s" onclick="learnNewRule()">${t('+ Learn rule')}</button></div></div>`}
+function learnNewRule(){learn('artnet',m=>{const r=newRule();r.uni=m.uni;r.ch=m.ch;cfg.artnet.rules.push(r)})}
+function learnRule(i){learn('artnet',m=>{const r=cfg.artnet.rules[i];r.uni=m.uni;r.ch=m.ch})}
+
+/* ---------- Monitor ---------- */
+function vMonitor(){
+ const ports=[...new Set(LOG.map(e=>e.port))].sort();
+ return `<div class=p><div class=tb><button class="s ${paused?'':'sec'}" onclick="paused=!paused;if(!paused)renderLog();render()">${t(paused?'Resume':'Pause')}</button>
+ <button class="sec s" onclick="LOG=[];renderLog()">${t('Clear')}</button>
+ <label><input type=checkbox ${mf.in?'checked':''} onchange="mf.in=this.checked;renderLog()"> ${t('Input')}</label>
+ <label><input type=checkbox ${mf.out?'checked':''} onchange="mf.out=this.checked;renderLog()"> ${t('Output')}</label>
+ <label><input type=checkbox ${mf.sys?'checked':''} onchange="mf.sys=this.checked;renderLog()"> ${t('System')}</label>
+ <select onchange="mf.port=this.value;renderLog()" style="width:auto"><option value="">${t('All ports')}</option>${ports.map(x=>opt(x,x,mf.port)).join('')}</select>
+ <input placeholder="${t('filter text')}" value="${esc(mf.text)}" oninput="mf.text=this.value;renderLog()" style="width:150px">
+ <label><input type=checkbox ${mf.scroll?'checked':''} onchange="mf.scroll=this.checked"> ${t('Auto-scroll')}</label></div>
+ <div id=logbox><table class=log><tbody id=logb></tbody></table></div></div>`}
+const passes=e=>(e.dir=='in'?mf.in:e.dir=='out'?mf.out:mf.sys)&&(!mf.port||e.port==mf.port)&&(!mf.text||(e.text+' '+e.port+' '+e.hex).toLowerCase().includes(mf.text.toLowerCase()));
+const ts=x=>{const d=new Date(x*1000);return d.toTimeString().slice(0,8)+'.'+String(d.getMilliseconds()).padStart(3,'0')};
+const logRow=e=>`<tr class="ev-${e.dir}"><td class=hx>${ts(e.ts)}</td><td class=ar>${e.dir=='in'?'◀':e.dir=='out'?'▶':'•'}</td><td>${esc(e.port)}</td><td class=tx>${esc(e.text)}</td><td class=hx>${esc(e.hex)}</td></tr>`;
+function renderLog(){const b=$('logb');if(!b)return;b.innerHTML=LOG.filter(passes).slice(-400).map(logRow).join('');scrollLog()}
+function appendLog(ev){const b=$('logb');if(!b||paused)return;const rows=ev.filter(passes).map(logRow).join('');if(!rows)return;b.insertAdjacentHTML('beforeend',rows);while(b.rows.length>400)b.deleteRow(0);scrollLog()}
+const scrollLog=()=>{const x=$('logbox');if(x&&mf.scroll)x.scrollTop=x.scrollHeight};
+
+/* ---------- Settings ---------- */
+function vSettings(){
+ const w=S?S.web:{};
+ return `<div class=p><h2>${t('Web access')}</h2>
+ <label class=ck><input type=checkbox id=lan ${w.lan?'checked':''} onchange="setWeb({lan:this.checked})" ${w.local===false?'disabled':''}> ${t('Allow access from other devices')}</label>
+ <div class=u>${(w.urls||[]).map(u=>`<a href="${u}" target=_blank rel=noopener>${u}</a>`).join(' · ')}</div>
+ <label>${t('Password for other devices (empty = none)')}<input type=password id=pw placeholder="${w.password?'••••••':''}" class=wide></label> <button class=s onclick="setWeb({password:$('pw').value})">${t('Set password')}</button>
+ ${w.windows?`<br><label class=ck><input type=checkbox ${w.autostart?'checked':''} onchange="setWeb({autostart:this.checked})"> ${t('Start with Windows')}</label>`:''}</div>
+ <div class=p><h2>${t('Backup')}</h2><button class=s onclick="expCfg()">${t('Export settings')}</button>
+ <label style="display:inline;margin-left:10px">${t('Import settings')} <input type=file accept=".json" onchange="impCfg(this.files[0])"></label></div>
+ <div class=p><div class=u>${t('Config folder')}: ${esc(w.cfg_dir||'')}<br>${t('Version')}: ${S?esc(S.version):''}</div></div>`}
+async function setWeb(b){const r=await jpost('/api/web',b);if(!r.ok)alert(r.error)}
+function expCfg(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(cfg,null,2)],{type:'application/json'}));a.download='midi_router_config.json';a.click()}
+function impCfg(f){if(!f)return;f.text().then(x=>{try{const c=JSON.parse(x);if(!c||!(Array.isArray(c.controllers)||Array.isArray(c.layers)))throw 0;cfg=c;markDirty();render();alert(t('Imported. Check it and press "Apply & save".'))}catch(e){alert(t('Not a valid settings file'))}})}
+
+/* ---------- live updates ---------- */
+function updHead(){
+ if(!S||!$('chips'))return;
+ const multi=S.controllers.length>1;
+ $('chips').innerHTML=S.controllers.map(c=>{const L=c.layer;return `<div class=crow>${multi?`<b>${esc(c.name)}</b>`:''}`+c.layers.map(l=>`<button class="chip ${L.id==l.id?'on':''}" onclick="act({a:'layer',cid:'${c.id}',id:'${l.id}'})">${esc(l.name)}</button>`).join('')+`<button class="chip sh ${L.shift?'on':''}" onclick="act({a:'shift',cid:'${c.id}',on:${!L.shift}})">${t('Shift')}</button></div>`}).join('');
+ const b=$('ban'),err=S.backend_error;b.style.display=err?'block':'none';b.textContent=err||'';
+ $('hdr').textContent=S.controllers.map(c=>(c.in.connected?'● ':'○ ')+c.name+': '+(c.in.connected?c.in.name:t('waiting for the device'))).join('   ')}
+function updLive(){
+ if(!S)return;
+ if(tab=='devices'){
+  cfg.controllers.forEach(c=>{const sc=S.controllers.find(x=>x.id==c.id);if(!sc)return;setDot('d_c_'+c.id,sc.in,c.in||c.out);const a=$('st_c_'+c.id+'_in'),b=$('st_c_'+c.id+'_out');if(a)a.innerHTML=c.in?slotTxt(sc.in):'';if(b)b.innerHTML=c.out?slotTxt(sc.out):''});
+  cfg.targets.forEach(x=>{const s=S.targets[x.id];if(!s)return;const o=$('st_'+x.id+'_out'),i=$('st_'+x.id+'_in');
+   if(o)o.innerHTML=x.out?slotTxt(s.out):'';if(i)i.innerHTML=x.in?slotTxt(s.in):'';
+   const dot=$('d_'+x.id);if(dot)dot.className='d '+((x.out&&s.out.connected)||(x.in&&s.in.connected)?'ok':(x.out||x.in)?'err':'')});
+  const f=$('fbn');if(f)f.textContent=S.controllers.map(c=>c.layer.fb).join(' + ')}
+ const lb=$('learnbtn');if(lb)lb.textContent=t('Cancel')
+ if(tab=='artnet'){
+  const d=$('d_art');if(d)d.className='d '+(S.artnet.error?'err':S.artnet.on?'ok':'');
+  const s=$('artst');if(s)s.innerHTML=S.artnet.error?`<span class=bad>${esc(S.artnet.error)}</span>`:S.artnet.on?`<span class=gr>● ${t('listening')}</span>`:t('not listening');
+  const u=$('artunis');if(u)u.textContent=t('Universes being received')+': '+(S.artnet.unis.map(x=>x.uni+' ('+x.fps+'/s '+x.src+')').join(' · ')||t('nothing received'))}
+}
+let lastSig='';
+async function poll(){
+ try{
+  S=await jget('/api/state');
+  if(S.rev!==lastRev&&!dirty){cfg=await jget('/api/config');lastRev=S.rev;render()}
+  const sig=JSON.stringify([S.controllers.map(c=>[c.id,c.layer.id,c.layer.shift,c.layers]),S.ports,tab=='layers'?1:0]);
+  if(sig!==lastSig){lastSig=sig;if(tab=='layers'&&!learning&&!document.activeElement.matches('input,select'))render()}
+  updHead();updLive();checkLearn()
+ }catch(e){const h=$('hdr');if(h)h.textContent=t('no connection')}
+ setTimeout(poll,400)}
+async function pollLog(){
+ try{const r=await jget('/api/log?since='+logLast);if(r.last<logLast){LOG=[]}logLast=r.last;
+  if(r.events.length){LOG.push(...r.events);if(LOG.length>2000)LOG=LOG.slice(-2000);if(tab=='monitor')appendLog(r.events)}}catch(e){}
+ setTimeout(pollLog,tab=='monitor'?150:1000)}
+render();poll();pollLog();
+</script></body></html>
