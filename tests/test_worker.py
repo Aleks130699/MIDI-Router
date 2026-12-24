@@ -57,6 +57,17 @@ class WorkerTests(unittest.TestCase):
         self.be.request_refresh(force_swap=True, immediate=True)
         self.assertTrue(wait(lambda: self.be.generation == gen + 1))
 
+    def test_helper_survives_long_idle(self):
+        gen = self.be.generation
+        time.sleep(12)                                   # longer than the socket connect timeout
+        self.assertTrue(self.be.w.alive)
+        self.assertEqual(self.be.generation, gen)
+        got = []
+        h_in = self.be.open_in("Loop", got.append)
+        self.be.open_out("Loop").send(bytes([0x90, 1, 2]))
+        self.assertTrue(wait(lambda: got))
+        h_in.close()
+
     def test_helper_crash_is_restarted(self):
         gen = self.be.generation
         self.be.w.proc.kill()

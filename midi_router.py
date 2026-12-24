@@ -111,7 +111,7 @@ def describe(m):
     if t == "pc":
         return f"Program ch{ch} {n}"
     if t == "pb":
-        return f"Pitch bend ch{ch} {v - 8192:+d}"
+        return f"Pitch bend ch{ch} {v}"
     if t == "cp":
         return f"Pressure ch{ch} {v}"
     if t == "pp":
@@ -935,6 +935,7 @@ def worker_main(port, token):
     except Exception as e:
         be, lists, err = None, {"in": [], "out": []}, str(e) or "MIDI library error"
     sock = socket.create_connection(("127.0.0.1", port), 10)
+    sock.settimeout(None)                                # the connect timeout must not turn an idle minute into a "disconnect"
     lock = threading.Lock()
     send_frame(sock, lock, "H", token.encode())
     send_frame(sock, lock, "P", json.dumps({**lists, "error": err}).encode())
